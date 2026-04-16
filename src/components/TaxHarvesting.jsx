@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 
 const fetchHoldings = () =>
   new Promise((res) =>
@@ -37,40 +37,25 @@ const fetchCapitalGains = () =>
   );
 
 const calcNetGains = (profits, losses) => profits - losses;
-
 const calcRealisedGains = (stcg, ltcg) =>
   calcNetGains(stcg.profits, stcg.losses) + calcNetGains(ltcg.profits, ltcg.losses);
 
 const calcAfterHarvesting = (baseGains, selectedHoldings) => {
-  let stcgProfitsDelta = 0;
-  let stcgLossesDelta = 0;
-  let ltcgProfitsDelta = 0;
-  let ltcgLossesDelta = 0;
-
+  let stcgProfitsDelta = 0, stcgLossesDelta = 0, ltcgProfitsDelta = 0, ltcgLossesDelta = 0;
   selectedHoldings.forEach((h) => {
     if (h.stcg.gain > 0) stcgProfitsDelta += h.stcg.gain;
     else stcgLossesDelta += Math.abs(h.stcg.gain);
     if (h.ltcg.gain > 0) ltcgProfitsDelta += h.ltcg.gain;
     else ltcgLossesDelta += Math.abs(h.ltcg.gain);
   });
-
   return {
-    stcg: {
-      profits: baseGains.stcg.profits + stcgProfitsDelta,
-      losses: baseGains.stcg.losses + stcgLossesDelta,
-    },
-    ltcg: {
-      profits: baseGains.ltcg.profits + ltcgProfitsDelta,
-      losses: baseGains.ltcg.losses + ltcgLossesDelta,
-    },
+    stcg: { profits: baseGains.stcg.profits + stcgProfitsDelta, losses: baseGains.stcg.losses + stcgLossesDelta },
+    ltcg: { profits: baseGains.ltcg.profits + ltcgProfitsDelta, losses: baseGains.ltcg.losses + ltcgLossesDelta },
   };
 };
 
 const fmt = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Math.abs(n));
+  new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(n));
 
 const fmtHolding = (n) => {
   if (Math.abs(n) < 1e-6) return n.toExponential(2);
@@ -78,49 +63,200 @@ const fmtHolding = (n) => {
   return n.toFixed(4);
 };
 
+const SORT_STATES = ["default", "desc", "asc"];
+
+// ─── Theme tokens ─────────────────────────────────────────────────────────────
+const themes = {
+  dark: {
+    bg: "#060f1a",
+    headerBg: "#0a1628",
+    headerBorder: "#1e3a5f",
+    cardBg: "#0f1d2e",
+    cardBorder: "#1e3a5f",
+    cardText: "#e2e8f0",
+    mutedText: "#94a3b8",
+    dimText: "#64748b",
+    rowHover: "rgba(59,130,246,0.08)",
+    rowBorder: "#1e3a5f",
+    skeletonA: "#1e2d45",
+    skeletonB: "#243552",
+    netRowBorder: "#1e3a5f",
+    realisedBorder: "#1e3a5f",
+    tooltipBg: "#0f1d2e",
+    tooltipBorder: "#1e3a5f",
+    tooltipText: "#cbd5e1",
+    switchTrack: "#1e3a5f",
+    switchKnob: "#3b82f6",
+    themeIcon: "🌙",
+  },
+  light: {
+    bg: "#f0f4f8",
+    headerBg: "#ffffff",
+    headerBorder: "#e2e8f0",
+    cardBg: "#ffffff",
+    cardBorder: "#e2e8f0",
+    cardText: "#1e293b",
+    mutedText: "#64748b",
+    dimText: "#94a3b8",
+    rowHover: "rgba(59,130,246,0.06)",
+    rowBorder: "#e9eef5",
+    skeletonA: "#e2e8f0",
+    skeletonB: "#cbd5e1",
+    netRowBorder: "#e2e8f0",
+    realisedBorder: "#e2e8f0",
+    tooltipBg: "#ffffff",
+    tooltipBorder: "#cbd5e1",
+    tooltipText: "#334155",
+    switchTrack: "#e2e8f0",
+    switchKnob: "#3b82f6",
+    themeIcon: "☀️",
+  },
+};
+
 // ─── Components ───────────────────────────────────────────────────────────────
 
-const Skeleton = ({ w = "100%", h = 16, r = 4 }) => (
-  <div
-    style={{
-      width: w,
-      height: h,
-      borderRadius: r,
-      background: "linear-gradient(90deg, #1e2d45 25%, #243552 50%, #1e2d45 75%)",
-      backgroundSize: "200% 100%",
-      animation: "shimmer 1.4s infinite",
-    }}
-  />
+const Skeleton = ({ w = "100%", h = 16, r = 4, t }) => (
+  <div style={{
+    width: w, height: h, borderRadius: r,
+    background: `linear-gradient(90deg, ${t.skeletonA} 25%, ${t.skeletonB} 50%, ${t.skeletonA} 75%)`,
+    backgroundSize: "200% 100%",
+    animation: "shimmer 1.4s infinite",
+  }} />
 );
 
-const GainValue = ({ value, prefix = "₹" }) => {
+const GainValue = ({ value, prefix = "₹", onBlue = false }) => {
   const isNeg = value < 0;
-  const color = isNeg ? "#ef4444" : "#22c55e";
+  const color = onBlue
+    ? (isNeg ? "#fca5a5" : "#bbf7d0")
+    : (isNeg ? "#ef4444" : "#22c55e");
   return (
     <span style={{ color, fontWeight: 600 }}>
-      {isNeg ? "- " : "+ "}
-      {prefix}
-      {fmt(value)}
+      {isNeg ? "- " : "+ "}{prefix}{fmt(value)}
     </span>
   );
 };
 
-const InfoIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ display: "inline", marginLeft: 4, verticalAlign: "middle", flexShrink: 0 }}>
-    <circle cx="8" cy="8" r="7" stroke="#64748b" strokeWidth="1.5" />
-    <path d="M8 7v5M8 5v1" stroke="#64748b" strokeWidth="1.5" strokeLinecap="round" />
+const InfoIcon = ({ color = "#64748b" }) => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ display: "inline", verticalAlign: "middle", flexShrink: 0 }}>
+    <circle cx="8" cy="8" r="7" stroke={color} strokeWidth="1.5" />
+    <path d="M8 7v5M8 5v1" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
   </svg>
 );
 
-const PreHarvestingCard = ({ capitalGains, loading }) => {
-  if (loading) return (
-    <div className="pre-card">
-      <div style={{ marginBottom: 16 }}><Skeleton w="160px" h={20} /></div>
-      {[1,2,3].map(i => <div key={i} style={{ display:"flex", justifyContent:"space-between", marginBottom:10 }}><Skeleton w="100px" /><Skeleton w="80px" /><Skeleton w="80px" /></div>)}
-      <div style={{ marginTop: 16 }}><Skeleton w="60%" h={28} /></div>
+const SortIcon = ({ state }) => {
+  if (state === "default") return <span style={{ opacity: 0.35, fontSize: 11, marginLeft: 3 }}>⇅</span>;
+  if (state === "desc") return <span style={{ fontSize: 11, marginLeft: 3, color: "#3b82f6" }}>↑</span>;
+  return <span style={{ fontSize: 11, marginLeft: 3, color: "#3b82f6" }}>↓</span>;
+};
+
+const ThemeSwitch = ({ isDark, onToggle }) => (
+  <button
+    onClick={onToggle}
+    title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+    style={{
+      background: isDark ? "#1e3a5f" : "#e2e8f0",
+      border: "none",
+      borderRadius: 20,
+      width: 52,
+      height: 28,
+      cursor: "pointer",
+      display: "flex",
+      alignItems: "center",
+      padding: "0 4px",
+      position: "relative",
+      transition: "background 0.25s",
+    }}
+  >
+    <div style={{
+      width: 20, height: 20, borderRadius: "50%",
+      background: "#3b82f6",
+      position: "absolute",
+      left: isDark ? 28 : 4,
+      transition: "left 0.22s cubic-bezier(.4,0,.2,1)",
+      display: "flex", alignItems: "center", justifyContent: "center",
+      fontSize: 11,
+    }}>
+      {isDark ? "🌙" : "☀️"}
+    </div>
+  </button>
+);
+
+const HowItWorksTooltip = ({ t }) => {
+  const [visible, setVisible] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const handleClick = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) setVisible(false);
+    };
+    document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, []);
+
+  return (
+    <div ref={ref} style={{ position: "relative", display: "inline-block" }}>
+      <button
+        onMouseEnter={() => setVisible(true)}
+        onMouseLeave={() => setVisible(false)}
+        onClick={() => setVisible(v => !v)}
+        style={{
+          background: "transparent", border: "none",
+          color: "#3b82f6", cursor: "pointer", fontSize: 13,
+          padding: 0, fontWeight: 500, textDecoration: "underline",
+          textUnderlineOffset: 2,
+        }}
+      >
+        How it works?
+      </button>
+      {visible && (
+        <div style={{
+          position: "absolute", top: "calc(100% + 10px)", left: 0,
+          zIndex: 50, width: 320,
+          background: t.tooltipBg,
+          border: `1px solid ${t.tooltipBorder}`,
+          borderRadius: 10,
+          boxShadow: "0 8px 32px rgba(0,0,0,0.22)",
+          padding: "14px 16px",
+          animation: "fadeIn 0.15s ease",
+        }}>
+          {/* arrow */}
+          <div style={{
+            position: "absolute", top: -7, left: 16,
+            width: 12, height: 12,
+            background: t.tooltipBg,
+            border: `1px solid ${t.tooltipBorder}`,
+            borderRight: "none", borderBottom: "none",
+            transform: "rotate(45deg)",
+          }} />
+          <p style={{ color: t.tooltipText, fontSize: 13, lineHeight: 1.6, margin: "0 0 10px", fontStyle: "italic" }}>
+            Tax-loss harvesting is a strategy where you sell assets at a loss to offset your capital gains, thereby reducing your overall tax liability.
+          </p>
+          <ul style={{ color: t.mutedText, fontSize: 12, lineHeight: 1.75, margin: 0, paddingLeft: 16 }}>
+            <li>Select holdings below to simulate selling them</li>
+            <li>Losses are offset against your realised gains</li>
+            <li>The "After Harvesting" card updates in real-time</li>
+            <li>You can then re-buy the same assets to maintain exposure</li>
+          </ul>
+          <a href="#" style={{ color: "#3b82f6", fontSize: 12, display: "inline-block", marginTop: 8 }}
+            onClick={e => e.preventDefault()}>Know More →</a>
+        </div>
+      )}
     </div>
   );
+};
 
+const PreHarvestingCard = ({ capitalGains, loading, t }) => {
+  if (loading) return (
+    <div className="pre-card" style={{ background: t.cardBg, border: `1px solid ${t.cardBorder}` }}>
+      <div style={{ marginBottom: 16 }}><Skeleton w="160px" h={20} t={t} /></div>
+      {[1, 2, 3].map(i => (
+        <div key={i} style={{ display: "flex", justifyContent: "space-between", marginBottom: 10, gap: 12 }}>
+          <Skeleton w="100px" t={t} /><Skeleton w="80px" t={t} /><Skeleton w="80px" t={t} />
+        </div>
+      ))}
+      <div style={{ marginTop: 16 }}><Skeleton w="60%" h={28} t={t} /></div>
+    </div>
+  );
   if (!capitalGains) return null;
   const { stcg, ltcg } = capitalGains;
   const stcgNet = calcNetGains(stcg.profits, stcg.losses);
@@ -128,33 +264,33 @@ const PreHarvestingCard = ({ capitalGains, loading }) => {
   const realised = stcgNet + ltcgNet;
 
   return (
-    <div className="pre-card">
-      <h2 style={{ fontSize: 18, fontWeight: 600, color: "#e2e8f0", marginBottom: 20 }}>Pre Harvesting</h2>
+    <div className="pre-card" style={{ background: t.cardBg, border: `1px solid ${t.cardBorder}` }}>
+      <h2 style={{ fontSize: 18, fontWeight: 600, color: t.cardText, marginBottom: 20 }}>Pre Harvesting</h2>
       <div className="gains-table">
         <div className="gains-row header-row">
-          <span></span>
-          <span style={{ color: "#94a3b8", fontSize: 13 }}>Short-term</span>
-          <span style={{ color: "#94a3b8", fontSize: 13 }}>Long-term</span>
+          <span />
+          <span style={{ color: t.mutedText, fontSize: 13 }}>Short-term</span>
+          <span style={{ color: t.mutedText, fontSize: 13 }}>Long-term</span>
         </div>
         <div className="gains-row">
-          <span style={{ color: "#94a3b8" }}>Profits</span>
-          <span style={{ color: "#e2e8f0" }}>₹ {fmt(stcg.profits)}</span>
-          <span style={{ color: "#e2e8f0" }}>₹ {fmt(ltcg.profits)}</span>
+          <span style={{ color: t.mutedText }}>Profits</span>
+          <span style={{ color: t.cardText }}>₹ {fmt(stcg.profits)}</span>
+          <span style={{ color: t.cardText }}>₹ {fmt(ltcg.profits)}</span>
         </div>
         <div className="gains-row">
-          <span style={{ color: "#94a3b8" }}>Losses</span>
-          <span style={{ color: "#e2e8f0" }}>- ₹ {fmt(stcg.losses)}</span>
-          <span style={{ color: "#e2e8f0" }}>- ₹ {fmt(ltcg.losses)}</span>
+          <span style={{ color: t.mutedText }}>Losses</span>
+          <span style={{ color: t.cardText }}>- ₹ {fmt(stcg.losses)}</span>
+          <span style={{ color: t.cardText }}>- ₹ {fmt(ltcg.losses)}</span>
         </div>
-        <div className="gains-row net-row">
-          <span style={{ color: "#cbd5e1", fontWeight: 600 }}>Net Capital Gains</span>
-          <span style={{ color: "#e2e8f0", fontWeight: 600 }}><GainValue value={stcgNet} /></span>
-          <span style={{ color: "#e2e8f0", fontWeight: 600 }}><GainValue value={ltcgNet} /></span>
+        <div className="gains-row net-row" style={{ borderTopColor: t.netRowBorder }}>
+          <span style={{ color: t.cardText, fontWeight: 600 }}>Net Capital Gains</span>
+          <span style={{ fontWeight: 600 }}><GainValue value={stcgNet} /></span>
+          <span style={{ fontWeight: 600 }}><GainValue value={ltcgNet} /></span>
         </div>
       </div>
-      <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid #1e3a5f" }}>
-        <span style={{ color: "#94a3b8", fontSize: 14 }}>Realised Capital Gains: </span>
-        <span style={{ color: "#e2e8f0", fontSize: 22, fontWeight: 700, marginLeft: 8 }}>
+      <div style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${t.realisedBorder}` }}>
+        <span style={{ color: t.mutedText, fontSize: 14 }}>Realised Capital Gains: </span>
+        <span style={{ color: t.cardText, fontSize: 22, fontWeight: 700, marginLeft: 8 }}>
           {realised < 0 ? "- " : ""}₹{fmt(realised)}
         </span>
       </div>
@@ -162,14 +298,17 @@ const PreHarvestingCard = ({ capitalGains, loading }) => {
   );
 };
 
-const AfterHarvestingCard = ({ capitalGains, afterGains, loading, savings }) => {
+const AfterHarvestingCard = ({ afterGains, loading, savings, t }) => {
   if (loading) return (
     <div className="after-card">
-      <div style={{ marginBottom: 16 }}><Skeleton w="160px" h={20} /></div>
-      {[1,2,3].map(i => <div key={i} style={{ display:"flex", justifyContent:"space-between", marginBottom:10 }}><Skeleton w="100px" /><Skeleton w="80px" /><Skeleton w="80px" /></div>)}
+      <div style={{ marginBottom: 16 }}><Skeleton w="160px" h={20} t={t} /></div>
+      {[1, 2, 3].map(i => (
+        <div key={i} style={{ display: "flex", justifyContent: "space-between", marginBottom: 10, gap: 12 }}>
+          <Skeleton w="100px" t={t} /><Skeleton w="80px" t={t} /><Skeleton w="80px" t={t} />
+        </div>
+      ))}
     </div>
   );
-
   if (!afterGains) return null;
   const { stcg, ltcg } = afterGains;
   const stcgNet = calcNetGains(stcg.profits, stcg.losses);
@@ -181,7 +320,7 @@ const AfterHarvestingCard = ({ capitalGains, afterGains, loading, savings }) => 
       <h2 style={{ fontSize: 18, fontWeight: 600, color: "#fff", marginBottom: 20 }}>After Harvesting</h2>
       <div className="gains-table">
         <div className="gains-row header-row">
-          <span></span>
+          <span />
           <span style={{ color: "rgba(255,255,255,0.65)", fontSize: 13 }}>Short-term</span>
           <span style={{ color: "rgba(255,255,255,0.65)", fontSize: 13 }}>Long-term</span>
         </div>
@@ -195,18 +334,10 @@ const AfterHarvestingCard = ({ capitalGains, afterGains, loading, savings }) => 
           <span style={{ color: "#fff" }}>- ₹ {fmt(stcg.losses)}</span>
           <span style={{ color: "#fff" }}>- ₹ {fmt(ltcg.losses)}</span>
         </div>
-        <div className="gains-row net-row">
+        <div className="gains-row net-row" style={{ borderTopColor: "rgba(255,255,255,0.15)" }}>
           <span style={{ color: "rgba(255,255,255,0.9)", fontWeight: 600 }}>Net Capital Gains</span>
-          <span style={{ fontWeight: 600 }}>
-            <span style={{ color: stcgNet < 0 ? "#fca5a5" : "#fff" }}>
-              {stcgNet < 0 ? "- " : ""}₹{fmt(stcgNet)}
-            </span>
-          </span>
-          <span style={{ fontWeight: 600 }}>
-            <span style={{ color: ltcgNet < 0 ? "#fca5a5" : "#fff" }}>
-              {ltcgNet < 0 ? "- " : ""}₹{fmt(ltcgNet)}
-            </span>
-          </span>
+          <span style={{ fontWeight: 600 }}><GainValue value={stcgNet} onBlue /></span>
+          <span style={{ fontWeight: 600 }}><GainValue value={ltcgNet} onBlue /></span>
         </div>
       </div>
       <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid rgba(255,255,255,0.15)" }}>
@@ -235,7 +366,7 @@ const DefaultCoinIcon = ({ symbol }) => (
     width: 32, height: 32, borderRadius: "50%",
     background: "linear-gradient(135deg, #1e3a5f, #2563eb)",
     display: "flex", alignItems: "center", justifyContent: "center",
-    fontSize: 11, fontWeight: 700, color: "#93c5fd", flexShrink: 0
+    fontSize: 11, fontWeight: 700, color: "#93c5fd", flexShrink: 0,
   }}>
     {(symbol || "?").slice(0, 2).toUpperCase()}
   </div>
@@ -245,32 +376,31 @@ const CoinLogo = ({ logo, coin }) => {
   const [err, setErr] = useState(false);
   if (err || !logo || logo.includes("DefaultCoin")) return <DefaultCoinIcon symbol={coin} />;
   return (
-    <img
-      src={logo}
-      alt={coin}
-      width={32}
-      height={32}
+    <img src={logo} alt={coin} width={32} height={32}
       style={{ borderRadius: "50%", objectFit: "cover", flexShrink: 0 }}
-      onError={() => setErr(true)}
-    />
+      onError={() => setErr(true)} />
   );
 };
 
-const HoldingsTable = ({ holdings, selectedCoins, onToggle, onSelectAll, loading }) => {
+const HoldingsTable = ({ holdings, selectedCoins, onToggle, onSelectAll, loading, t,
+  stcgSort, ltcgSort, onStcgSort, onLtcgSort }) => {
   const allSelected = holdings.length > 0 && selectedCoins.size === holdings.length;
   const someSelected = selectedCoins.size > 0 && !allSelected;
 
+  const thS = {
+    padding: "12px 8px", textAlign: "left",
+    color: t.dimText, fontSize: 13, fontWeight: 500, whiteSpace: "nowrap",
+  };
+
   if (loading) return (
     <div style={{ padding: "24px 0" }}>
-      {[1,2,3,4].map(i => (
-        <div key={i} style={{ display:"flex", gap:16, padding:"12px 0", borderBottom:"1px solid #1e3a5f", alignItems:"center" }}>
-          <Skeleton w={20} h={20} r={4} />
-          <Skeleton w={32} h={32} r={16} />
-          <Skeleton w="120px" />
-          <div style={{ marginLeft:"auto", display:"flex", gap:32 }}>
-            <Skeleton w="80px" />
-            <Skeleton w="80px" />
-            <Skeleton w="80px" />
+      {[1, 2, 3, 4].map(i => (
+        <div key={i} style={{ display: "flex", gap: 16, padding: "12px 0", borderBottom: `1px solid ${t.rowBorder}`, alignItems: "center" }}>
+          <Skeleton w={20} h={20} r={4} t={t} />
+          <Skeleton w={32} h={32} r={16} t={t} />
+          <Skeleton w="120px" t={t} />
+          <div style={{ marginLeft: "auto", display: "flex", gap: 32 }}>
+            <Skeleton w="80px" t={t} /><Skeleton w="80px" t={t} /><Skeleton w="80px" t={t} />
           </div>
         </div>
       ))}
@@ -281,88 +411,92 @@ const HoldingsTable = ({ holdings, selectedCoins, onToggle, onSelectAll, loading
     <div style={{ overflowX: "auto" }}>
       <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 720 }}>
         <thead>
-          <tr style={{ borderBottom: "1px solid #1e3a5f" }}>
+          <tr style={{ borderBottom: `1px solid ${t.rowBorder}` }}>
             <th style={{ width: 44, padding: "12px 8px" }}>
-              <input
-                type="checkbox"
-                checked={allSelected}
+              <input type="checkbox" checked={allSelected}
                 ref={el => { if (el) el.indeterminate = someSelected; }}
                 onChange={() => onSelectAll(!allSelected)}
-                style={{ cursor: "pointer", accentColor: "#3b82f6", width: 16, height: 16 }}
-              />
+                style={{ cursor: "pointer", accentColor: "#3b82f6", width: 16, height: 16 }} />
             </th>
-            <th style={thStyle}>Asset</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>
+            <th style={thS}>Asset</th>
+            <th style={{ ...thS, textAlign: "right" }}>
               <div>Holdings</div>
-              <div style={{ fontSize: 11, color: "#64748b", fontWeight: 400 }}>Current Market Rate</div>
+              <div style={{ fontSize: 11, color: t.dimText, fontWeight: 400 }}>Current Market Rate</div>
             </th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Total Current Value</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Short-term</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Long-Term</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Amount to Sell</th>
+            <th style={{ ...thS, textAlign: "right" }}>Total Current Value</th>
+            <th
+              style={{ ...thS, textAlign: "right", cursor: "pointer", userSelect: "none" }}
+              onClick={onStcgSort}
+            >
+              <span style={{ color: stcgSort !== "default" ? "#3b82f6" : t.dimText }}>Short-term</span>
+              <SortIcon state={stcgSort} />
+            </th>
+            <th
+              style={{ ...thS, textAlign: "right", cursor: "pointer", userSelect: "none" }}
+              onClick={onLtcgSort}
+            >
+              <span style={{ color: ltcgSort !== "default" ? "#3b82f6" : t.dimText }}>Long-Term</span>
+              <SortIcon state={ltcgSort} />
+            </th>
+            <th style={{ ...thS, textAlign: "right" }}>Amount to Sell</th>
           </tr>
         </thead>
         <tbody>
           {holdings.map((h, i) => {
-            const selected = selectedCoins.has(i);
-            const stcgGain = h.stcg.gain;
-            const ltcgGain = h.ltcg.gain;
+            const selected = selectedCoins.has(h.__origIdx);
             const totalValue = h.currentPrice * h.totalHolding;
-
             return (
-              <tr
-                key={i}
+              <tr key={i}
                 style={{
-                  borderBottom: "1px solid #1e3a5f",
-                  background: selected ? "rgba(59,130,246,0.08)" : "transparent",
+                  borderBottom: `1px solid ${t.rowBorder}`,
+                  background: selected ? t.rowHover : "transparent",
                   transition: "background 0.15s",
                   cursor: "pointer",
                 }}
-                onClick={() => onToggle(i)}
+                onClick={() => onToggle(h.__origIdx)}
               >
                 <td style={{ padding: "14px 8px", textAlign: "center" }} onClick={e => e.stopPropagation()}>
-                  <input
-                    type="checkbox"
-                    checked={selected}
-                    onChange={() => onToggle(i)}
-                    style={{ cursor: "pointer", accentColor: "#3b82f6", width: 16, height: 16 }}
-                  />
+                  <input type="checkbox" checked={selected}
+                    onChange={() => onToggle(h.__origIdx)}
+                    style={{ cursor: "pointer", accentColor: "#3b82f6", width: 16, height: 16 }} />
                 </td>
                 <td style={{ padding: "14px 8px" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     <CoinLogo logo={h.logo} coin={h.coin} />
                     <div>
-                      <div style={{ color: "#e2e8f0", fontWeight: 600, fontSize: 14 }}>{h.coinName.length > 22 ? h.coin : h.coinName}</div>
-                      <div style={{ color: "#64748b", fontSize: 12 }}>{h.coin}</div>
+                      <div style={{ color: t.cardText, fontWeight: 600, fontSize: 14 }}>
+                        {h.coinName.length > 22 ? h.coin : h.coinName}
+                      </div>
+                      <div style={{ color: t.dimText, fontSize: 12 }}>{h.coin}</div>
                     </div>
                   </div>
                 </td>
                 <td style={{ padding: "14px 8px", textAlign: "right" }}>
-                  <div style={{ color: "#e2e8f0", fontSize: 13 }}>{fmtHolding(h.totalHolding)} {h.coin}</div>
-                  <div style={{ color: "#64748b", fontSize: 12 }}>₹ {fmt(h.currentPrice)}/{h.coin}</div>
+                  <div style={{ color: t.cardText, fontSize: 13 }}>{fmtHolding(h.totalHolding)} {h.coin}</div>
+                  <div style={{ color: t.dimText, fontSize: 12 }}>₹ {fmt(h.currentPrice)}/{h.coin}</div>
                 </td>
-                <td style={{ padding: "14px 8px", textAlign: "right", color: "#e2e8f0", fontSize: 13 }}>
+                <td style={{ padding: "14px 8px", textAlign: "right", color: t.cardText, fontSize: 13 }}>
                   ₹ {fmt(totalValue)}
                 </td>
                 <td style={{ padding: "14px 8px", textAlign: "right" }}>
-                  <GainValue value={stcgGain} />
-                  <div style={{ color: "#64748b", fontSize: 11, marginTop: 2 }}>
+                  <GainValue value={h.stcg.gain} />
+                  <div style={{ color: t.dimText, fontSize: 11, marginTop: 2 }}>
                     {fmtHolding(h.stcg.balance)} {h.coin}
                   </div>
                 </td>
                 <td style={{ padding: "14px 8px", textAlign: "right" }}>
-                  {ltcgGain !== 0 ? (
+                  {h.ltcg.gain !== 0 ? (
                     <>
-                      <GainValue value={ltcgGain} />
-                      <div style={{ color: "#64748b", fontSize: 11, marginTop: 2 }}>
+                      <GainValue value={h.ltcg.gain} />
+                      <div style={{ color: t.dimText, fontSize: 11, marginTop: 2 }}>
                         {fmtHolding(h.ltcg.balance)} {h.coin}
                       </div>
                     </>
                   ) : (
-                    <span style={{ color: "#475569" }}>-</span>
+                    <span style={{ color: t.dimText }}>-</span>
                   )}
                 </td>
-                <td style={{ padding: "14px 8px", textAlign: "right", color: selected ? "#93c5fd" : "#475569", fontWeight: selected ? 600 : 400 }}>
+                <td style={{ padding: "14px 8px", textAlign: "right", color: selected ? "#3b82f6" : t.dimText, fontWeight: selected ? 600 : 400 }}>
                   {selected ? `${fmtHolding(h.totalHolding)} ${h.coin}` : "-"}
                 </td>
               </tr>
@@ -374,16 +508,6 @@ const HoldingsTable = ({ holdings, selectedCoins, onToggle, onSelectAll, loading
   );
 };
 
-const thStyle = {
-  padding: "12px 8px",
-  textAlign: "left",
-  color: "#64748b",
-  fontSize: 13,
-  fontWeight: 500,
-  whiteSpace: "nowrap",
-};
-
-// ─── Main App ─────────────────────────────────────────────────────────────────
 export default function TaxHarvesting() {
   const [holdings, setHoldings] = useState([]);
   const [capitalGains, setCapitalGains] = useState(null);
@@ -393,16 +517,50 @@ export default function TaxHarvesting() {
   const [selectedCoins, setSelectedCoins] = useState(new Set());
   const [showAll, setShowAll] = useState(false);
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
+  const [isDark, setIsDark] = useState(true);
+  const [stcgSort, setStcgSort] = useState("default");
+  const [ltcgSort, setLtcgSort] = useState("default");
+
+  const t = isDark ? themes.dark : themes.light;
 
   useEffect(() => {
     fetchHoldings()
-      .then(data => { setHoldings(data); setLoadingHoldings(false); })
+      .then(data => {
+        setHoldings(data.map((h, i) => ({ ...h, __origIdx: i })));
+        setLoadingHoldings(false);
+      })
       .catch(() => { setError("Failed to load holdings"); setLoadingHoldings(false); });
-
     fetchCapitalGains()
       .then(data => { setCapitalGains(data.capitalGains); setLoadingGains(false); })
       .catch(() => { setError("Failed to load capital gains"); setLoadingGains(false); });
   }, []);
+
+  const handleStcgSort = useCallback(() => {
+    setStcgSort(prev => {
+      const idx = SORT_STATES.indexOf(prev);
+      return SORT_STATES[(idx + 1) % SORT_STATES.length];
+    });
+    setLtcgSort("default");
+  }, []);
+
+  const handleLtcgSort = useCallback(() => {
+    setLtcgSort(prev => {
+      const idx = SORT_STATES.indexOf(prev);
+      return SORT_STATES[(idx + 1) % SORT_STATES.length];
+    });
+    setStcgSort("default");
+  }, []);
+
+  const sortedHoldings = useMemo(() => {
+    const copy = [...holdings];
+    if (stcgSort === "desc") copy.sort((a, b) => b.stcg.gain - a.stcg.gain);
+    else if (stcgSort === "asc") copy.sort((a, b) => a.stcg.gain - b.stcg.gain);
+    else if (ltcgSort === "desc") copy.sort((a, b) => b.ltcg.gain - a.ltcg.gain);
+    else if (ltcgSort === "asc") copy.sort((a, b) => a.ltcg.gain - b.ltcg.gain);
+    return copy;
+  }, [holdings, stcgSort, ltcgSort]);
+
+  const displayedHoldings = showAll ? sortedHoldings : sortedHoldings.slice(0, 6);
 
   const selectedHoldings = useMemo(
     () => [...selectedCoins].map(i => holdings[i]).filter(Boolean),
@@ -433,8 +591,7 @@ export default function TaxHarvesting() {
   const handleToggle = useCallback((idx) => {
     setSelectedCoins(prev => {
       const next = new Set(prev);
-      if (next.has(idx)) next.delete(idx);
-      else next.add(idx);
+      if (next.has(idx)) next.delete(idx); else next.add(idx);
       return next;
     });
   }, []);
@@ -444,109 +601,84 @@ export default function TaxHarvesting() {
     else setSelectedCoins(new Set());
   }, [holdings]);
 
-  const displayedHoldings = showAll ? holdings : holdings.slice(0, 6);
-
   return (
     <>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
         @keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
-        .pre-card {
-          background: #0f1d2e;
-          border: 1px solid #1e3a5f;
-          border-radius: 12px;
-          padding: 24px;
-          flex: 1;
-          min-width: 0;
-        }
+        @keyframes fadeIn { from{opacity:0;transform:translateY(-4px)} to{opacity:1;transform:translateY(0)} }
+        .pre-card { border-radius: 12px; padding: 24px; flex: 1; min-width: 0; }
         .after-card {
           background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 60%, #1e40af 100%);
-          border-radius: 12px;
-          padding: 24px;
-          flex: 1.1;
-          min-width: 0;
+          border-radius: 12px; padding: 24px; flex: 1.1; min-width: 0;
         }
         .gains-table { display: flex; flex-direction: column; gap: 10px; }
         .gains-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; align-items: center; font-size: 14px; }
         .header-row { font-size: 13px; }
-        .net-row { border-top: 1px solid #1e3a5f; padding-top: 10px; margin-top: 2px; }
-        .after-card .net-row { border-top-color: rgba(255,255,255,0.15); }
-        .holdings-card {
-          background: #0f1d2e;
-          border: 1px solid #1e3a5f;
-          border-radius: 12px;
-          padding: 24px;
-          margin-top: 24px;
-        }
+        .net-row { border-top-width: 1px; border-top-style: solid; padding-top: 10px; margin-top: 2px; }
+        .holdings-card { border-radius: 12px; padding: 24px; margin-top: 24px; }
         .top-cards { display: flex; gap: 20px; flex-wrap: wrap; }
         @media (max-width: 640px) {
           .top-cards { flex-direction: column; }
-          .gains-row { grid-template-columns: 1fr 1fr 1fr; font-size: 12px; }
+          .gains-row { font-size: 12px; }
         }
-        .disclaimer-btn {
-          background: transparent;
-          border: none;
-          color: #64748b;
-          cursor: pointer;
-          padding: 0;
-          font-size: 13px;
-          display: flex;
-          align-items: center;
-          gap: 4px;
-        }
-        .disclaimer-btn:hover { color: #94a3b8; }
         .view-all-btn {
-          background: transparent;
-          border: none;
-          color: #3b82f6;
-          cursor: pointer;
-          font-size: 14px;
-          padding: 8px 0;
-          text-decoration: underline;
+          background: transparent; border: none; color: #3b82f6;
+          cursor: pointer; font-size: 14px; padding: 8px 0; text-decoration: underline;
         }
         .view-all-btn:hover { color: #60a5fa; }
+        th:hover .sort-indicator { opacity: 1 !important; }
       `}</style>
 
-      <div style={{ fontFamily: "'DM Sans', sans-serif", background: "#060f1a", minHeight: "100vh", padding: "0 0 40px" }}>
+      <div style={{ fontFamily: "'DM Sans', sans-serif", background: t.bg, minHeight: "100vh", padding: "0 0 40px", transition: "background 0.25s" }}>
         {/* Header */}
-        <div style={{ background: "#0a1628", borderBottom: "1px solid #1e3a5f", padding: "14px 24px", display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ background: t.headerBg, borderBottom: `1px solid ${t.headerBorder}`, padding: "14px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", transition: "background 0.25s" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <div style={{ background: "#3b82f6", borderRadius: 6, width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center" }}>
               <span style={{ color: "#fff", fontSize: 14, fontWeight: 800 }}>K</span>
             </div>
-            <span style={{ color: "#e2e8f0", fontSize: 18, fontWeight: 700, letterSpacing: "-0.3px" }}>KoinX</span>
+            <span style={{ color: t.cardText, fontSize: 18, fontWeight: 700, letterSpacing: "-0.3px" }}>KoinX</span>
             <span style={{ color: "#3b82f6", fontSize: 14, fontWeight: 700, marginLeft: 1 }}>®</span>
           </div>
+          <ThemeSwitch isDark={isDark} onToggle={() => setIsDark(d => !d)} />
         </div>
 
         <div style={{ maxWidth: 1100, margin: "0 auto", padding: "28px 20px 0" }}>
-          {/* Title */}
+          {/* Title Row */}
           <div style={{ marginBottom: 20 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-              <h1 style={{ color: "#e2e8f0", fontSize: 24, fontWeight: 700, margin: 0 }}>Tax Harvesting</h1>
-              <button style={{ background: "transparent", border: "none", color: "#3b82f6", cursor: "pointer", fontSize: 13, padding: 0 }}>
-                How it works?
-              </button>
+              <h1 style={{ color: t.cardText, fontSize: 24, fontWeight: 700, margin: 0 }}>Tax Harvesting</h1>
+              <HowItWorksTooltip t={t} />
             </div>
 
             {/* Disclaimer Banner */}
-            <div style={{ background: "#0f1d2e", border: "1px solid #1e3a5f", borderRadius: 8, overflow: "hidden" }}>
+            <div style={{ background: t.cardBg, border: `1px solid ${t.cardBorder}`, borderRadius: 8, overflow: "hidden", transition: "background 0.25s" }}>
               <button
-                className="disclaimer-btn"
-                style={{ width: "100%", padding: "12px 16px", display: "flex", alignItems: "center", justifyContent: "space-between" }}
+                style={{
+                  width: "100%", padding: "12px 16px",
+                  background: "transparent", border: "none",
+                  cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between",
+                }}
                 onClick={() => setDisclaimerOpen(o => !o)}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <InfoIcon />
-                  <span style={{ color: "#94a3b8", fontSize: 13, fontWeight: 500 }}>Important Notes & Disclaimers</span>
+                  <InfoIcon color={t.dimText} />
+                  <span style={{ color: t.mutedText, fontSize: 13, fontWeight: 500 }}>Important Notes & Disclaimers</span>
                 </div>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ transform: disclaimerOpen ? "rotate(180deg)" : "none", transition: "transform 0.2s", color: "#64748b" }}>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none"
+                  style={{ transform: disclaimerOpen ? "rotate(180deg)" : "none", transition: "transform 0.2s", color: t.dimText }}>
                   <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </button>
               {disclaimerOpen && (
-                <div style={{ padding: "12px 16px", borderTop: "1px solid #1e3a5f", color: "#64748b", fontSize: 13, lineHeight: 1.7 }}>
-                  Tax loss harvesting involves selling assets at a loss to offset capital gains. This tool is for informational purposes only and does not constitute financial or tax advice. Please consult a qualified tax professional before making any investment decisions. Past performance is not indicative of future results. Calculations are based on the data provided and may not reflect your actual tax liability.
+                <div style={{ padding: "12px 16px", borderTop: `1px solid ${t.cardBorder}`, lineHeight: 1.75 }}>
+                  <ul style={{ color: t.mutedText, fontSize: 13, margin: 0, paddingLeft: 20 }}>
+                    <li>Tax-loss harvesting is currently not allowed under Indian tax regulations. Please consult your tax advisor before making any decisions.</li>
+                    <li>Tax harvesting does not apply to derivatives or futures. These are handled separately as business income under tax rules.</li>
+                    <li>Price and market value data is fetched from Coingecko, not from individual exchanges. As a result, values may slightly differ from the ones on your exchange.</li>
+                    <li>Some countries do not have a short-term / long-term bifurcation. For now, we are calculating everything as long-term.</li>
+                    <li>Only realized losses are considered for harvesting. Unrealized losses in held assets are not counted.</li>
+                  </ul>
                 </div>
               )}
             </div>
@@ -560,24 +692,29 @@ export default function TaxHarvesting() {
 
           {/* Top Cards */}
           <div className="top-cards">
-            <PreHarvestingCard capitalGains={capitalGains} loading={loadingGains} />
+            <PreHarvestingCard capitalGains={capitalGains} loading={loadingGains} t={t} />
             <AfterHarvestingCard
-              capitalGains={capitalGains}
               afterGains={afterGains || capitalGains}
               loading={loadingGains}
               savings={savings}
+              t={t}
             />
           </div>
 
           {/* Holdings */}
-          <div className="holdings-card">
-            <h2 style={{ color: "#e2e8f0", fontSize: 18, fontWeight: 600, marginBottom: 16, margin: "0 0 16px" }}>Holdings</h2>
+          <div className="holdings-card" style={{ background: t.cardBg, border: `1px solid ${t.cardBorder}`, transition: "background 0.25s" }}>
+            <h2 style={{ color: t.cardText, fontSize: 18, fontWeight: 600, margin: "0 0 16px" }}>Holdings</h2>
             <HoldingsTable
               holdings={displayedHoldings}
               selectedCoins={selectedCoins}
               onToggle={handleToggle}
               onSelectAll={handleSelectAll}
               loading={loadingHoldings}
+              t={t}
+              stcgSort={stcgSort}
+              ltcgSort={ltcgSort}
+              onStcgSort={handleStcgSort}
+              onLtcgSort={handleLtcgSort}
             />
             {!loadingHoldings && holdings.length > 6 && (
               <div style={{ textAlign: "left", marginTop: 12 }}>
